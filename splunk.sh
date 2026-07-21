@@ -1,41 +1,86 @@
 #!/bin/bash
-echo
-yum install wget -y
-cd /tmp
-wget -O splunk-9.4.0-6b4ebe426ca6-linux-amd64.tgz "https://download.splunk.com/products/splunk/releases/9.4.0/linux/splunk-9.4.0-6b4ebe426ca6-linux-amd64.tgz"
-echo
-echo "Splunk Downloaded."
-echo
-tar -xzvf /tmp/splunk-9.4.0-6b4ebe426ca6-linux-amd64.tgz -C /opt
-rm -f /tmp/splunk-9.4.0-6b4ebe426ca6-linux-amd64.tgz
-useradd splunk
-echo
-echo "Splunk installed and splunk linux user created."
-echo
-chown -R splunk:splunk /opt/splunk
-echo
-runuser -l splunk -c '/opt/splunk/bin/splunk start --accept-license --no-prompt --answer-yes --seed-passwd Pa55word'
-/opt/splunk/bin/splunk enable boot-start -user splunk
-runuser -l splunk -c '/opt/splunk/bin/splunk stop'
-chown root:splunk /opt/splunk/etc/splunk-launch.conf
-chmod 644 /opt/splunk/etc/splunk-launch.conf
-echo
-echo "Splunk test start and stop complete. Enabled Splunk to start at boot. Also, adjusted splunk-launch.conf to mitigate privilege escalation attack."
-echo
-runuser -l splunk -c '/opt/splunk/bin/splunk start'
-if [[ -f /opt/splunk/bin/splunk ]]
-        then
-                echo Splunk Enterprise
-                cat /opt/splunk/etc/splunk.version | head -1
-                echo "has been installed, configured, and started!"
-                echo "Visit the Splunk server using https://hostNameORip:8000 as mentioned above."
-                echo
-                echo
-                echo "                        HAPPY SPLUNKING!!!"
-                echo
-                echo
-                echo
-        else
-                echo Splunk Enterprise has FAILED install!
+set -e
+
+SPLUNK_VERSION="9.4.0"
+SPLUNK_BUILD="6b4ebe426ca6"
+SPLUNK_PACKAGE="splunk-${SPLUNK_VERSION}-${SPLUNK_BUILD}-linux-amd64.tgz"
+SPLUNK_URL="https://download.splunk.com/products/splunk/releases/${SPLUNK_VERSION}/linux/${SPLUNK_PACKAGE}"
+
+echo "===================================================="
+echo " Installing Splunk Enterprise"
+echo "===================================================="
+
+dnf install -y wget
+
+# Download only if not already present
+if [ ! -f "/tmp/${SPLUNK_PACKAGE}" ]; then
+    wget -O "/tmp/${SPLUNK_PACKAGE}" "${SPLUNK_URL}"
 fi
-#End of File
+
+# Create splunk user if it doesn't exist
+if ! id splunk >/dev/null 2>&1; then
+    useradd --system --create-home splunk
+fi
+
+# Install only if Splunk is not already installed
+if [ ! -d /opt/splunk ]; then
+    tar -xzf "/tmp/${SPLUNK_PACKAGE}" -C /opt
+fi
+
+rm -f "/tmp/${SPLUNK_PACKAGE}"
+
+chown -R splunk:splunk /opt/splunk
+
+echo "===================================================="
+echo " Starting Splunk for first-time setup"
+echo "===================================================="
+
+runuser -l splunk -c "/opt/splunk/bin/splunk start \
+    --accept-license \
+    --answer-yes \
+    --no-prompt \
+    --seed-passwd Pa55word"
+
+echo "===================================================="
+echo " Enabling Boot Start"
+echo "===================================================="
+
+/opt/splunk/bin/splunk enable boot-start \
+    -user splunk \
+    --accept-license \
+    --answer-yes \
+    --no-prompt
+
+systemctl daemon-reload
+systemctl enable Splunkd
+
+echo "===================================================="
+echo " Restarting Splunk using systemd"
+echo "===================================================="
+
+runuser -l splunk -c "/opt/splunk/bin/splunk stop"
+
+systemctl restart Splunkd
+
+echo "===================================================="
+echo " Waiting for Splunk to start"
+echo "===================================================="
+
+sleep 20
+
+systemctl status Splunkd --no-pager
+
+runuser -l splunk -c "/opt/splunk/bin/splunk status"
+
+echo "===================================================="
+echo " Splunk Installation Complete"
+echo "===================================================="
+
+echo "Splunk Enterprise"
+head -1 /opt/splunk/etc/splunk.version
+
+echo
+echo "Splunk has been installed and started successfully."
+echo "Web UI: https://$(hostname -I | awk '{print $1}'):8000"
+echo
+echo "HAPPY SPLUNKING!"
